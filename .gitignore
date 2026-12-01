@@ -1,5 +1,7 @@
-# Zugangsdaten nie ins Repository
-config.php
+# Zugangsdaten nie ins Repository.
+# Mit Schrägstrich am Anfang, sonst passt das Muster auch auf lib/Config.php
+# (unter Windows vergleicht Git ohne Rücksicht auf Gross- und Kleinschreibung).
+/config.php
 
 # Sitzungsdateien der Anmeldung
 storage/sessions/*
