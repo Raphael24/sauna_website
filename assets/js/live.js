@@ -192,6 +192,7 @@ export class LiveCard {
                         ${d.trend.slope_per_min !== null && state !== 'offline' ? `<span class="sep" aria-hidden="true">·</span><span>${esc(fmtSlope(d.trend.slope_per_min))}</span>` : ''}
                         <span data-live-warning hidden>· <span style="color:var(--danger)">Aktualisierung gestört</span></span>
                     </p>
+                    ${this.room(d)}
                 </div>
                 <div class="live-side">
                     ${this.sparkline(d)}
@@ -202,6 +203,22 @@ export class LiveCard {
         root.innerHTML = markup;
         this.first = false;
         updateDocument(d);
+    }
+
+    /**
+     * Kleine Zeile mit der Temperatur im Vorraum (DHT11). Sie erscheint nur,
+     * wenn ein Vorraum-Wert vorliegt; ohne zweiten Sensor bleibt die Karte
+     * genau wie bisher.
+     */
+    room(d) {
+        if (!d.room || !Number.isFinite(Number(d.room.temp))) {
+            return '';
+        }
+        return `
+            <p class="live-room">
+                <span class="live-room-dot" aria-hidden="true"></span>
+                Vorraum <strong>${esc(fmtTemp(d.room.temp))}</strong>
+            </p>`;
     }
 
     facts(d, now) {

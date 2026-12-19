@@ -2,10 +2,13 @@
 /**
  * POST api/insert.php
  * Header:  X-API-Key: <api_key aus config.php>
- * Body:    {"temp": 85.4}
+ * Body:    {"temp": 85.4}              nur Saunatemperatur
+ *          {"temp": 85.4, "room": 22}  zusätzlich Vorraum (DHT11)
  *
  * Speichert eine Messung. Der Zeitstempel wird hier beim Empfang gesetzt.
- * Antwort: 201 {"ok": true, "id": 123, "ts": 1762184400000, "temp": 85.4}
+ * «room» ist freiwillig: fehlt das Feld oder ist es null, wird für den
+ * Vorraum nichts gespeichert. Ein ESP32 ohne DHT11 sendet weiter wie bisher.
+ * Antwort: 201 {"ok": true, "id": 123, "ts": 1762184400000, "temp": 85.4, "room": 22}
  */
 
 declare(strict_types=1);
@@ -53,12 +56,27 @@ if (!is_finite($temp) || $temp < -40 || $temp > 150) {
     throw new HttpException(422, 'temp_out_of_range', 'Die Temperatur muss zwischen -40 und 150 °C liegen.');
 }
 
+// Vorraum (DHT11): freiwillig. Unsinnige Werte werden hier still verworfen
+// statt mit einem Fehler beantwortet, damit ein gestörter Vorraumsensor nie
+// verhindert, dass die Saunatemperatur gespeichert wird.
+$room = is_array($data) ? ($data['room'] ?? null) : null;
+if (is_string($room) && is_numeric($room)) {
+    $room = (float) $room;
+}
+if (is_int($room) || is_float($room)) {
+    $room = (float) $room;
+    $room = is_finite($room) && $room >= -40 && $room <= 80 ? $room : null;
+} else {
+    $room = null;
+}
+
 $now = time();
-$id = Measurements::insert($temp, $now);
+$id = Measurements::insert($temp, $now, $room);
 
 Http::json([
     'ok'   => true,
     'id'   => $id,
     'ts'   => Time::ms($now),
     'temp' => round($temp, 2),
+    'room' => $room !== null ? round($room, 2) : null,
 ], 201);

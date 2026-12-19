@@ -11,12 +11,20 @@ declare(strict_types=1);
  */
 final class Measurements
 {
-    public static function insert(float $temp, ?int $ts = null): int
+    /**
+     * Speichert eine Messung. $room ist die Temperatur im Vorraum (DHT11) und
+     * bleibt null, wenn kein Vorraumsensor angeschlossen ist oder er gerade
+     * keinen Wert liefert.
+     */
+    public static function insert(float $temp, ?int $ts = null, ?float $room = null): int
     {
-        $stmt = Database::pdo()->prepare('INSERT INTO measurements (ts, temp_c) VALUES (:ts, :temp)');
+        $stmt = Database::pdo()->prepare(
+            'INSERT INTO measurements (ts, temp_c, temp_room) VALUES (:ts, :temp, :room)'
+        );
         $stmt->execute([
             ':ts'   => Time::utc($ts ?? time()),
             ':temp' => round($temp, 2),
+            ':room' => $room !== null ? round($room, 2) : null,
         ]);
         return (int) Database::pdo()->lastInsertId();
     }
@@ -77,6 +85,28 @@ final class Measurements
         $row = Database::pdo()
             ->query('SELECT UNIX_TIMESTAMP(ts) AS t, temp_c AS v FROM measurements ORDER BY ts DESC, id DESC LIMIT 1')
             ->fetch();
+        return $row ? ['t' => (int) $row['t'], 'v' => (float) $row['v']] : null;
+    }
+
+    /**
+     * Letzter Vorraum-Wert innerhalb der letzten $maxAge Sekunden oder null.
+     *
+     * Der DHT11 setzt gelegentlich aus; dann steht in `temp_room` NULL. Die
+     * Suche bleibt deshalb nicht bei der letzten Zeile stehen, sondern geht
+     * über den Index auf `ts` rückwärts bis zur Zeitgrenze.
+     *
+     * @return array{t: int, v: float}|null
+     */
+    public static function latestRoom(int $now, int $maxAge = 3600): ?array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT UNIX_TIMESTAMP(ts) AS t, temp_room AS v
+               FROM measurements
+              WHERE ts >= :from AND temp_room IS NOT NULL
+              ORDER BY ts DESC, id DESC LIMIT 1'
+        );
+        $stmt->execute([':from' => Time::utc($now - $maxAge)]);
+        $row = $stmt->fetch();
         return $row ? ['t' => (int) $row['t'], 'v' => (float) $row['v']] : null;
     }
 
