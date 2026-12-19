@@ -11,9 +11,10 @@
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS measurements (
-    id      INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-    ts      DATETIME      NOT NULL COMMENT 'Empfangszeit in UTC',
-    temp_c  DECIMAL(5,2)  NOT NULL COMMENT 'Temperatur in °C',
+    id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    ts         DATETIME      NOT NULL COMMENT 'Empfangszeit in UTC',
+    temp_c     DECIMAL(5,2)  NOT NULL COMMENT 'Temperatur in der Sauna in °C',
+    temp_room  DECIMAL(5,2)  NULL     COMMENT 'Temperatur im Vorraum in °C (DHT11), NULL wenn nicht gemessen',
     PRIMARY KEY (id),
     KEY idx_measurements_ts (ts)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -37,3 +38,17 @@ CREATE TABLE IF NOT EXISTS daily_summary (
     computed_at              DATETIME          NOT NULL COMMENT 'UTC',
     PRIMARY KEY (day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Nachrüsten: Vorraum-Temperatur (DHT11)
+--
+-- Nur nötig, wenn die Tabelle `measurements` schon vorher bestand. Bei einer
+-- frisch angelegten Datenbank ist die Spalte oben bereits dabei; dann meldet
+-- MySQL hier «Duplicate column name 'temp_room'» – diese Meldung ist harmlos
+-- und darf ignoriert werden.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE measurements
+    ADD COLUMN temp_room DECIMAL(5,2) NULL
+    COMMENT 'Temperatur im Vorraum in °C (DHT11), NULL wenn nicht gemessen'
+    AFTER temp_c;

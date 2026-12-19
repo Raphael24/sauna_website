@@ -2,7 +2,8 @@
 
 Webseite zur Anzeige und Auswertung der Sauna-Temperatur. Ein ESP32 sendet jede Minute
 die Temperatur, die Seite zeigt den Live-Wert, Tages-, Monats- und Jahresauswertungen mit
-automatisch erkannten Sauna-Sessions.
+automatisch erkannten Sauna-Sessions. Freiwillig kann ein DHT11 zusätzlich die
+Temperatur im Vorraum messen; sie erscheint als kleine Zeile in der Live-Karte.
 
 - **Backend:** PHP 8.1+ mit PDO, MySQL/MariaDB
 - **Frontend:** HTML, CSS, Vanilla-JavaScript (ES-Module), Apache ECharts 5.5.1 über CDN
@@ -21,7 +22,7 @@ setup.sql                 Tabellen anlegen (phpMyAdmin)
 generate_testdata.php     Testdaten erzeugen (nach dem Testen löschen)
 
 api/
-  insert.php              POST vom ESP32: {"temp": 85.4}, Header X-API-Key
+  insert.php              POST vom ESP32: {"temp": 85.4, "room": 22}, Header X-API-Key
   current.php             Letzte Messung, Trend, Status (aktiv/heizt auf/aus/offline)
   day.php?date=…          Messpunkte, Kennzahlen und Sessions eines Tages
   month.php?month=…       Pro Tag: Max, Sessions, Saunadauer
@@ -129,7 +130,13 @@ Im Terminal (Windows: PowerShell oder Git Bash):
 curl -i -X POST "https://deine-domain.ch/api/insert.php" -H "Content-Type: application/json" -H "X-API-Key: DEIN-API-KEY" -d "{\"temp\": 85.4}"
 ```
 
-Erwartet: `HTTP/1.1 201 Created` und `{"ok":true,"id":…,"ts":…,"temp":85.4}`.
+Erwartet: `HTTP/1.1 201 Created` und `{"ok":true,"id":…,"ts":…,"temp":85.4,"room":null}`.
+
+Mit Vorraum-Sensor kommt ein zweites Feld dazu:
+
+```bash
+curl -i -X POST "https://deine-domain.ch/api/insert.php" -H "Content-Type: application/json" -H "X-API-Key: DEIN-API-KEY" -d "{\"temp\": 85.4, \"room\": 22.3}"
+```
 
 Weitere Prüfungen:
 
@@ -138,6 +145,7 @@ Weitere Prüfungen:
 | ohne Header `X-API-Key` | `401` mit `invalid_api_key` |
 | `{"temp": 200}` | `422` mit `temp_out_of_range` |
 | `{"temp": "abc"}` | `422` mit `invalid_temp` |
+| `{"temp": 85, "room": 999}` | `201`, der unsinnige Vorraum-Wert wird verworfen |
 | `GET` statt `POST` | `405` |
 | `https://deine-domain.ch/api/current.php` im Browser | JSON mit der letzten Messung |
 
@@ -148,6 +156,11 @@ Weitere Prüfungen:
 2. `http://deine-domain.ch` aufrufen: Die `.htaccess` leitet automatisch auf `https://` um.
 3. Im Browser auf das Schloss-Symbol klicken: «Verbindung ist sicher».
 4. Der ESP32 muss `https://` verwenden. Eine Umleitung würde den POST-Inhalt verlieren.
+
+**Am ESP32 ist nie etwas zu erneuern.** Der Sketch unten nutzt `client.setInsecure()`:
+Die Verbindung ist verschlüsselt, der ESP32 prüft das Zertifikat der Gegenstelle aber
+nicht. Damit liegt auf dem ESP32 gar kein Zertifikat, das ablaufen könnte. Hostinger
+erneuert das Zertifikat auf dem Server automatisch, im Hintergrund, ohne Zutun.
 
 ### 9. Optional: Passwortschutz
 
@@ -169,41 +182,78 @@ Weitere Prüfungen:
 
 ## ESP32 – Beispiel (Arduino)
 
+Der Saunafühler ist Pflicht, der DHT11 im Vorraum freiwillig. Ohne ihn bleibt alles
+wie bisher: Das Feld `room` fällt einfach weg, und die Webseite zeigt keine
+Vorraum-Zeile an.
+
+**DHT11 anschliessen**
+
+| DHT11 | ESP32 |
+| --- | --- |
+| VCC / `+` | 3V3 |
+| DATA / `OUT` | GPIO 4 (frei wählbar) |
+| GND / `–` | GND |
+
+Fertige Module mit drei Anschlüssen haben den nötigen Widerstand schon eingebaut.
+Beim nackten Bauteil mit vier Beinchen kommt ein Widerstand von 10 kΩ zwischen DATA
+und 3V3. In der Arduino IDE unter **Werkzeuge → Bibliotheken verwalten** die
+Bibliothek **DHT sensor library** (Adafruit) installieren; sie zieht **Adafruit
+Unified Sensor** automatisch mit.
+
+Der DHT11 misst nur 0 bis 50 °C und rundet auf ganze Grad. Für den Vorraum reicht
+das; in der Saunakabine selbst würde er schmelzen.
+
 ```cpp
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <DHT.h>
 
 const char* WIFI_SSID = "…";
 const char* WIFI_PASS = "…";
 const char* URL       = "https://deine-domain.ch/api/insert.php";
 const char* API_KEY   = "DEIN-API-KEY";
 
-float readTemperature();   // eigene Sensorfunktion (z. B. MAX31865 mit PT1000)
+#define DHT_PIN 4            // Datenleitung des DHT11 im Vorraum
+DHT dht(DHT_PIN, DHT11);
 
-void sendTemperature(float temp) {
+float readTemperature();     // Saunafühler, eigene Funktion (z. B. MAX31865 mit PT1000)
+
+void sendMeasurement(float temp, float room) {
   WiFiClientSecure client;
-  client.setInsecure();    // einfach; sicherer: client.setCACert(rootCA)
+  client.setInsecure();      // Kein Zertifikat auf dem ESP32, also läuft auch keines ab.
   HTTPClient http;
   http.begin(client, URL);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
-  int code = http.POST(String("{\"temp\":") + String(temp, 2) + "}");
-  Serial.printf("HTTP %d\n", code);   // 201 = gespeichert
+
+  String body = String("{\"temp\":") + String(temp, 2);
+  if (!isnan(room)) {        // Der DHT11 setzt gelegentlich aus und liefert dann NaN.
+    body += String(",\"room\":") + String(room, 1);
+  }
+  body += "}";
+
+  int code = http.POST(body);
+  Serial.printf("HTTP %d  %s\n", code, body.c_str());   // 201 = gespeichert
   http.end();
 }
 
 void setup() {
   Serial.begin(115200);
+  dht.begin();
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   while (WiFi.status() != WL_CONNECTED) delay(500);
 }
 
 void loop() {
-  sendTemperature(readTemperature());
+  sendMeasurement(readTemperature(), dht.readTemperature());
   delay(60000);
 }
 ```
+
+Setzt der DHT11 einmal aus, wird die Saunatemperatur trotzdem gespeichert. Die
+Webseite zeigt den letzten Vorraum-Wert noch eine Viertelstunde lang weiter, damit
+die Anzeige bei einem kurzen Aussetzer nicht flackert.
 
 ---
 

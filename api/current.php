@@ -126,6 +126,10 @@ foreach ($series['t'] as $i => $ts) {
 
 $today = Measurements::aggregate($todayStart, $todayEnd);
 
+// Vorraum (DHT11). Das Zeitfenster ist mindestens eine Viertelstunde breit,
+// damit ein kurzer Aussetzer des Sensors die Anzeige nicht leer werden lässt.
+$room = Measurements::latestRoom($now, max(900, $offlineAfter));
+
 Http::json([
     'has_data'    => true,
     'temp'        => round($latest['v'], 2),
@@ -146,6 +150,10 @@ Http::json([
         'date' => Time::today(),
         'min'  => $today['min'],
         'max'  => $today['max'],
+    ],
+    'room' => $room === null ? null : [
+        'temp' => round($room['v'], 1),
+        'ts'   => Time::ms($room['t']),
     ],
     'recent' => [
         'from'   => Time::ms($recentFrom),
