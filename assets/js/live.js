@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { config } from './config.js';
 import { alpha, glowIntensity, palette, tempColor } from './colors.js';
 import * as D from './dates.js';
-import { fmtDayMedium, fmtDuration, fmtNumber, fmtRelative, fmtSlope, fmtTemp, fmtTime, fmtDateMs } from './format.js';
+import { fmtDayMedium, fmtDuration, fmtNumber, fmtPercent, fmtRelative, fmtSlope, fmtTemp, fmtTime, fmtDateMs } from './format.js';
 import { icons } from './icons.js';
 import { esc, toast } from './ui.js';
 
@@ -206,18 +206,35 @@ export class LiveCard {
     }
 
     /**
-     * Kleine Zeile mit der Temperatur im Vorraum (DHT11). Sie erscheint nur,
-     * wenn ein Vorraum-Wert vorliegt; ohne zweiten Sensor bleibt die Karte
-     * genau wie bisher.
+     * Kleine Zeile mit Temperatur und Luftfeuchtigkeit im Vorraum (DHT11).
+     * Sie erscheint nur, wenn mindestens einer der beiden Werte vorliegt;
+     * ohne zweiten Sensor bleibt die Karte genau wie bisher.
      */
     room(d) {
-        if (!d.room || !Number.isFinite(Number(d.room.temp))) {
+        if (!d.room) {
+            return '';
+        }
+        // Vorsicht: Number(null) ergibt 0 und wäre endlich. Fehlende Werte
+        // müssen deshalb ausdrücklich geprüft werden, sonst zeigt die Zeile
+        // einen Strich, wo gar nichts stehen sollte.
+        const value = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+        const temp = value(d.room.temp);
+        const hum = value(d.room.hum);
+
+        const parts = [];
+        if (temp !== null) {
+            parts.push(`<strong>${esc(fmtTemp(temp))}</strong>`);
+        }
+        if (hum !== null) {
+            parts.push(`<strong>${esc(fmtPercent(hum))}</strong>`);
+        }
+        if (parts.length === 0) {
             return '';
         }
         return `
             <p class="live-room">
                 <span class="live-room-dot" aria-hidden="true"></span>
-                Vorraum <strong>${esc(fmtTemp(d.room.temp))}</strong>
+                Vorraum ${parts.join('<span class="sep" aria-hidden="true">·</span>')}
             </p>`;
     }
 

@@ -12,19 +12,20 @@ declare(strict_types=1);
 final class Measurements
 {
     /**
-     * Speichert eine Messung. $room ist die Temperatur im Vorraum (DHT11) und
-     * bleibt null, wenn kein Vorraumsensor angeschlossen ist oder er gerade
-     * keinen Wert liefert.
+     * Speichert eine Messung. $room und $hum sind Temperatur und
+     * Luftfeuchtigkeit im Vorraum (DHT11). Beide bleiben null, wenn kein
+     * Vorraumsensor angeschlossen ist oder er gerade keinen Wert liefert.
      */
-    public static function insert(float $temp, ?int $ts = null, ?float $room = null): int
+    public static function insert(float $temp, ?int $ts = null, ?float $room = null, ?float $hum = null): int
     {
         $stmt = Database::pdo()->prepare(
-            'INSERT INTO measurements (ts, temp_c, temp_room) VALUES (:ts, :temp, :room)'
+            'INSERT INTO measurements (ts, temp_c, temp_room, hum_room) VALUES (:ts, :temp, :room, :hum)'
         );
         $stmt->execute([
             ':ts'   => Time::utc($ts ?? time()),
             ':temp' => round($temp, 2),
             ':room' => $room !== null ? round($room, 2) : null,
+            ':hum'  => $hum !== null ? round($hum, 2) : null,
         ]);
         return (int) Database::pdo()->lastInsertId();
     }
@@ -89,25 +90,34 @@ final class Measurements
     }
 
     /**
-     * Letzter Vorraum-Wert innerhalb der letzten $maxAge Sekunden oder null.
+     * Letzte Vorraum-Messung innerhalb der letzten $maxAge Sekunden oder null.
+     * Geliefert werden Temperatur und Luftfeuchtigkeit derselben Zeile; beim
+     * DHT11 kommen sie immer zusammen an.
      *
-     * Der DHT11 setzt gelegentlich aus; dann steht in `temp_room` NULL. Die
+     * Der Sensor setzt gelegentlich aus; dann stehen die Spalten auf NULL. Die
      * Suche bleibt deshalb nicht bei der letzten Zeile stehen, sondern geht
      * über den Index auf `ts` rückwärts bis zur Zeitgrenze.
      *
-     * @return array{t: int, v: float}|null
+     * @return array{t: int, temp: ?float, hum: ?float}|null
      */
     public static function latestRoom(int $now, int $maxAge = 3600): ?array
     {
         $stmt = Database::pdo()->prepare(
-            'SELECT UNIX_TIMESTAMP(ts) AS t, temp_room AS v
+            'SELECT UNIX_TIMESTAMP(ts) AS t, temp_room, hum_room
                FROM measurements
-              WHERE ts >= :from AND temp_room IS NOT NULL
+              WHERE ts >= :from AND (temp_room IS NOT NULL OR hum_room IS NOT NULL)
               ORDER BY ts DESC, id DESC LIMIT 1'
         );
         $stmt->execute([':from' => Time::utc($now - $maxAge)]);
         $row = $stmt->fetch();
-        return $row ? ['t' => (int) $row['t'], 'v' => (float) $row['v']] : null;
+        if (!$row) {
+            return null;
+        }
+        return [
+            't'    => (int) $row['t'],
+            'temp' => $row['temp_room'] !== null ? (float) $row['temp_room'] : null,
+            'hum'  => $row['hum_room'] !== null ? (float) $row['hum_room'] : null,
+        ];
     }
 
     /**

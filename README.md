@@ -2,8 +2,9 @@
 
 Webseite zur Anzeige und Auswertung der Sauna-Temperatur. Ein ESP32 sendet jede Minute
 die Temperatur, die Seite zeigt den Live-Wert, Tages-, Monats- und Jahresauswertungen mit
-automatisch erkannten Sauna-Sessions. Freiwillig kann ein DHT11 zusätzlich die
-Temperatur im Vorraum messen; sie erscheint als kleine Zeile in der Live-Karte.
+automatisch erkannten Sauna-Sessions. Freiwillig kann ein DHT11 zusätzlich
+Temperatur und Luftfeuchtigkeit im Vorraum messen; beides erscheint als kleine
+Zeile in der Live-Karte.
 
 - **Backend:** PHP 8.1+ mit PDO, MySQL/MariaDB
 - **Frontend:** HTML, CSS, Vanilla-JavaScript (ES-Module), Apache ECharts 5.5.1 über CDN
@@ -22,7 +23,7 @@ setup.sql                 Tabellen anlegen (phpMyAdmin)
 generate_testdata.php     Testdaten erzeugen (nach dem Testen löschen)
 
 api/
-  insert.php              POST vom ESP32: {"temp": 85.4, "room": 22}, Header X-API-Key
+  insert.php              POST vom ESP32: {"temp": 85.4, "room": 22, "hum": 48}
   current.php             Letzte Messung, Trend, Status (aktiv/heizt auf/aus/offline)
   day.php?date=…          Messpunkte, Kennzahlen und Sessions eines Tages
   month.php?month=…       Pro Tag: Max, Sessions, Saunadauer
@@ -130,12 +131,12 @@ Im Terminal (Windows: PowerShell oder Git Bash):
 curl -i -X POST "https://deine-domain.ch/api/insert.php" -H "Content-Type: application/json" -H "X-API-Key: DEIN-API-KEY" -d "{\"temp\": 85.4}"
 ```
 
-Erwartet: `HTTP/1.1 201 Created` und `{"ok":true,"id":…,"ts":…,"temp":85.4,"room":null}`.
+Erwartet: `HTTP/1.1 201 Created` und `{"ok":true,"id":…,"ts":…,"temp":85.4,"room":null,"hum":null}`.
 
-Mit Vorraum-Sensor kommt ein zweites Feld dazu:
+Mit Vorraum-Sensor kommen zwei Felder dazu – `room` in °C und `hum` in Prozent:
 
 ```bash
-curl -i -X POST "https://deine-domain.ch/api/insert.php" -H "Content-Type: application/json" -H "X-API-Key: DEIN-API-KEY" -d "{\"temp\": 85.4, \"room\": 22.3}"
+curl -i -X POST "https://deine-domain.ch/api/insert.php" -H "Content-Type: application/json" -H "X-API-Key: DEIN-API-KEY" -d "{\"temp\": 85.4, \"room\": 22.3, \"hum\": 48}"
 ```
 
 Weitere Prüfungen:
@@ -146,6 +147,7 @@ Weitere Prüfungen:
 | `{"temp": 200}` | `422` mit `temp_out_of_range` |
 | `{"temp": "abc"}` | `422` mit `invalid_temp` |
 | `{"temp": 85, "room": 999}` | `201`, der unsinnige Vorraum-Wert wird verworfen |
+| `{"temp": 85, "hum": 300}` | `201`, die unsinnige Feuchtigkeit wird verworfen |
 | `GET` statt `POST` | `405` |
 | `https://deine-domain.ch/api/current.php` im Browser | JSON mit der letzten Messung |
 
@@ -182,9 +184,9 @@ erneuert das Zertifikat auf dem Server automatisch, im Hintergrund, ohne Zutun.
 
 ## ESP32 – Beispiel (Arduino)
 
-Der Saunafühler ist Pflicht, der DHT11 im Vorraum freiwillig. Ohne ihn bleibt alles
-wie bisher: Das Feld `room` fällt einfach weg, und die Webseite zeigt keine
-Vorraum-Zeile an.
+Der Saunafühler ist Pflicht, der DHT11 im Vorraum freiwillig. Er misst dort
+Temperatur und Luftfeuchtigkeit. Ohne ihn bleibt alles wie bisher: Die Felder
+`room` und `hum` fallen einfach weg, und die Webseite zeigt keine Vorraum-Zeile an.
 
 **DHT11 anschliessen**
 
@@ -200,8 +202,8 @@ und 3V3. In der Arduino IDE unter **Werkzeuge → Bibliotheken verwalten** die
 Bibliothek **DHT sensor library** (Adafruit) installieren; sie zieht **Adafruit
 Unified Sensor** automatisch mit.
 
-Der DHT11 misst nur 0 bis 50 °C und rundet auf ganze Grad. Für den Vorraum reicht
-das; in der Saunakabine selbst würde er schmelzen.
+Der DHT11 misst nur 0 bis 50 °C und 20 bis 90 % Luftfeuchtigkeit, beides grob
+gerundet. Für den Vorraum reicht das; in der Saunakabine selbst würde er schmelzen.
 
 ```cpp
 #include <WiFi.h>
@@ -219,7 +221,7 @@ DHT dht(DHT_PIN, DHT11);
 
 float readTemperature();     // Saunafühler, eigene Funktion (z. B. MAX31865 mit PT1000)
 
-void sendMeasurement(float temp, float room) {
+void sendMeasurement(float temp, float room, float hum) {
   WiFiClientSecure client;
   client.setInsecure();      // Kein Zertifikat auf dem ESP32, also läuft auch keines ab.
   HTTPClient http;
@@ -230,6 +232,9 @@ void sendMeasurement(float temp, float room) {
   String body = String("{\"temp\":") + String(temp, 2);
   if (!isnan(room)) {        // Der DHT11 setzt gelegentlich aus und liefert dann NaN.
     body += String(",\"room\":") + String(room, 1);
+  }
+  if (!isnan(hum)) {
+    body += String(",\"hum\":") + String(hum, 0);
   }
   body += "}";
 
@@ -246,14 +251,18 @@ void setup() {
 }
 
 void loop() {
-  sendMeasurement(readTemperature(), dht.readTemperature());
+  sendMeasurement(readTemperature(), dht.readTemperature(), dht.readHumidity());
   delay(60000);
 }
 ```
 
 Setzt der DHT11 einmal aus, wird die Saunatemperatur trotzdem gespeichert. Die
-Webseite zeigt den letzten Vorraum-Wert noch eine Viertelstunde lang weiter, damit
+Webseite zeigt die letzten Vorraum-Werte noch eine Viertelstunde lang weiter, damit
 die Anzeige bei einem kurzen Aussetzer nicht flackert.
+
+Kommt nichts an, obwohl der Sensor im Serial Monitor Werte zeigt: Lass dir mit
+`Serial.println(body)` den gesendeten Text ausgeben. Steht dort nur `{"temp":…}`,
+fehlen die beiden `if`-Blöcke oder `isnan` greift.
 
 ---
 

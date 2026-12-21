@@ -152,7 +152,8 @@ Http::json([
         'max'  => $today['max'],
     ],
     'room' => $room === null ? null : [
-        'temp' => round($room['v'], 1),
+        'temp' => $room['temp'] !== null ? round($room['temp'], 1) : null,
+        'hum'  => $room['hum'] !== null ? (int) round($room['hum']) : null,
         'ts'   => Time::ms($room['t']),
     ],
     'recent' => [

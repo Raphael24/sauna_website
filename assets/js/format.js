@@ -42,6 +42,14 @@ export function fmtTemp(value, digits = 1) {
     return `${fmtNumber(value, digits)}${NBSP}°C`;
 }
 
+/** «48 %» – mit geschütztem Leerzeichen, damit die Zahl nicht allein umbricht. */
+export function fmtPercent(value, digits = 0) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+        return '–';
+    }
+    return `${fmtNumber(value, digits)}${NBSP}%`;
+}
+
 const timeFormat = new Intl.DateTimeFormat(LOCALE, {
     timeZone: TZ,
     hour: '2-digit',
