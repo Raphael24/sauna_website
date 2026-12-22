@@ -11,7 +11,7 @@ import { baseStyle, createChart, disposeChart, echartsReady, ECHARTS_MISSING, is
 import { alpha, palette, tempColor, tempRamp } from '../colors.js';
 import { config } from '../config.js';
 import * as D from '../dates.js';
-import { fmtDayMedium, fmtDuration, fmtDurationHtml, fmtNumber, fmtTemp, fmtTime } from '../format.js';
+import { fmtDayMedium, fmtDuration, fmtDurationHtml, fmtNumber, fmtPercent, fmtTemp, fmtTime } from '../format.js';
 import { emptyIllustration, icons } from '../icons.js';
 import { errorCard, esc, isTouch, skeletonStats, statCard, valueWithUnit } from '../ui.js';
 
@@ -33,6 +33,45 @@ function kindOf(data) {
         return 'empty';
     }
     return data.sessions.length > 0 ? 'full' : 'quiet';
+}
+
+/* ---------------------------------------------------------------------------
+   Welche Kurven sind sichtbar
+
+   Die Auswahl gilt für alle Tage und überlebt einen Neustart des Browsers,
+   damit sie nicht bei jedem Blättern neu getroffen werden muss.
+   --------------------------------------------------------------------------- */
+
+const SERIES_NAMES = { temp: 'Sauna', room: 'Vorraum', hum: 'Feuchtigkeit' };
+const VISIBLE_KEY = 'sauna.chart.series';
+
+const visible = loadVisible();
+
+function loadVisible() {
+    const fallback = { temp: true, room: true, hum: true };
+    try {
+        const stored = JSON.parse(localStorage.getItem(VISIBLE_KEY) ?? 'null');
+        return stored && typeof stored === 'object' ? { ...fallback, ...stored } : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function saveVisible() {
+    try {
+        localStorage.setItem(VISIBLE_KEY, JSON.stringify(visible));
+    } catch {
+        /* Privater Modus: die Auswahl gilt dann nur für diese Sitzung. */
+    }
+}
+
+/** Enthält eine Punktliste überhaupt Messwerte? */
+function hasPoints(list) {
+    return Array.isArray(list) && list.some((point) => point[1] !== null);
+}
+
+function valuesOf(list) {
+    return (list ?? []).filter((point) => point[1] !== null).map((point) => point[1]);
 }
 
 export class DayView {
@@ -241,6 +280,7 @@ export class DayView {
                         <button type="button" class="btn btn--sm btn--ghost" data-action="zoom-reset" hidden>${icons.expand()} Ganzer Tag</button>
                     </div>
                 </div>
+                ${this.chipsHtml(data)}
                 <div class="chart chart--day js-day-chart" role="img" aria-label="${esc(label)}"></div>
                 <div class="legend" aria-hidden="true">
                     ${zones}
@@ -249,6 +289,62 @@ export class DayView {
                     <span class="legend-item">Unterbruch = keine Messung (&gt; ${config.gapMinutes} min)</span>
                 </div>
             </section>`;
+    }
+
+    /**
+     * Schaltflächen über dem Diagramm, eine je Kurve. Sie erscheinen erst,
+     * wenn es überhaupt etwas zum Umschalten gibt – ohne Vorraumsensor sieht
+     * die Tagesansicht genau aus wie bisher.
+     */
+    chipsHtml(data) {
+        const p = palette();
+        const avg = (list) => {
+            const v = valuesOf(list);
+            return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+        };
+        const max = (list) => {
+            const v = valuesOf(list);
+            return v.length ? Math.max(...v) : null;
+        };
+
+        const items = [];
+        if (hasPoints(data.points)) {
+            items.push({
+                key: 'temp',
+                label: 'Sauna',
+                color: data.stats.max !== null ? tempColor(data.stats.max) : p.accent,
+                value: data.stats.max !== null ? `max ${fmtTemp(data.stats.max)}` : '',
+            });
+        }
+        if (hasPoints(data.room_points)) {
+            items.push({
+                key: 'room',
+                label: 'Vorraum',
+                color: p.room,
+                value: max(data.room_points) !== null ? `max ${fmtTemp(max(data.room_points))}` : '',
+            });
+        }
+        if (hasPoints(data.hum_points)) {
+            items.push({
+                key: 'hum',
+                label: 'Feuchtigkeit',
+                color: p.humidity,
+                value: avg(data.hum_points) !== null ? `Ø ${fmtPercent(avg(data.hum_points))}` : '',
+            });
+        }
+        if (items.length < 2) {
+            return '';
+        }
+
+        const chips = items.map((it) => `
+            <button type="button" class="series-chip" data-series="${esc(it.key)}"
+                    style="--chip-color:${esc(it.color)}" aria-pressed="${visible[it.key] ? 'true' : 'false'}">
+                <span class="series-chip-dot" aria-hidden="true"></span>
+                <span class="series-chip-name">${esc(it.label)}</span>
+                ${it.value ? `<span class="series-chip-value">${esc(it.value)}</span>` : ''}
+            </button>`).join('');
+
+        return `<div class="series-chips" role="group" aria-label="Kurven ein- und ausblenden">${chips}</div>`;
     }
 
     statsHtml(data) {
@@ -387,11 +483,22 @@ export class DayView {
         const threshold = data.threshold;
 
         const points = data.points.map(([t, v]) => [rel(t), v]);
-        const values = data.points.filter((x) => x[1] !== null).map((x) => x[1]);
+        const values = valuesOf(data.points);
         const vmin = values.length ? Math.min(...values) : 0;
         const vmax = values.length ? Math.max(...values) : threshold;
         const hasSessions = data.sessions.length > 0;
-        const yMin = Math.max(-40, Math.floor((vmin - 4) / 10) * 10);
+
+        // Vorraum (DHT11). Die Temperatur teilt sich die linke Achse mit der
+        // Sauna, die Feuchtigkeit bekommt rechts eine eigene Prozent-Achse.
+        const roomPoints = (data.room_points ?? []).map(([t, v]) => [rel(t), v]);
+        const humPoints = (data.hum_points ?? []).map(([t, v]) => [rel(t), v]);
+        const roomValues = valuesOf(data.room_points);
+        const humOn = hasPoints(data.hum_points) && visible.hum;
+
+        // Der Vorraum zählt bei der Achse immer mit, auch wenn er gerade
+        // ausgeblendet ist. So springt die Achse beim Umschalten nicht.
+        const low = roomValues.length ? Math.min(vmin, ...roomValues) : vmin;
+        const yMin = Math.max(-40, Math.floor((low - 4) / 10) * 10);
         const yMax = Math.max(Math.ceil((vmax + 4) / 10) * 10, hasSessions ? 100 : threshold + 10);
         const yInterval = narrow || yMax - yMin > 100 ? 20 : 10;
 
@@ -448,9 +555,19 @@ export class DayView {
             textStyle,
             grid: {
                 left: narrow ? 40 : 52,
-                right: narrow ? 20 : 22,
+                // Platz für die Prozent-Achse, solange die Feuchtigkeit sichtbar ist.
+                right: humOn ? (narrow ? 38 : 46) : (narrow ? 20 : 22),
                 top: 30,
                 bottom: narrow ? 74 : 84,
+            },
+            legend: {
+                show: false,
+                data: [SERIES_NAMES.temp, SERIES_NAMES.room, SERIES_NAMES.hum],
+                selected: {
+                    [SERIES_NAMES.temp]: visible.temp,
+                    [SERIES_NAMES.room]: visible.room,
+                    [SERIES_NAMES.hum]: visible.hum,
+                },
             },
             tooltip: {
                 ...tooltip,
@@ -484,16 +601,30 @@ export class DayView {
                 axisTick: { show: false, customValues: tickValues(0, span, HOUR * (narrow ? 3 : 1)) },
                 splitLine: { show: true, lineStyle: { color: p.grid } },
             },
-            yAxis: {
-                type: 'value',
-                min: yMin,
-                max: yMax,
-                interval: yInterval,
-                axisLabel: { ...axisLabel, formatter: (v) => `${v}°` },
-                axisLine: { show: false },
-                axisTick: { show: false },
-                splitLine,
-            },
+            yAxis: [
+                {
+                    type: 'value',
+                    min: yMin,
+                    max: yMax,
+                    interval: yInterval,
+                    axisLabel: { ...axisLabel, formatter: (v) => `${v}°` },
+                    axisLine: { show: false },
+                    axisTick: { show: false },
+                    splitLine,
+                },
+                {
+                    // Luftfeuchtigkeit in Prozent, ohne eigene Gitterlinien.
+                    type: 'value',
+                    min: 0,
+                    max: 100,
+                    interval: 25,
+                    show: humOn,
+                    axisLabel: { ...axisLabel, color: p.humidity, formatter: (v) => `${v}%` },
+                    axisLine: { show: false },
+                    axisTick: { show: false },
+                    splitLine: { show: false },
+                },
+            ],
             visualMap: {
                 show: false,
                 type: 'continuous',
@@ -523,7 +654,7 @@ export class DayView {
                     height: 28,
                     bottom: narrow ? 10 : 14,
                     left: narrow ? 40 : 52,
-                    right: narrow ? 20 : 22,
+                    right: humOn ? (narrow ? 38 : 46) : (narrow ? 20 : 22),
                     brushSelect: false,
                     borderColor: 'transparent',
                     backgroundColor: p.surface2,
@@ -549,8 +680,9 @@ export class DayView {
             series: [
                 {
                     id: 'temp',
-                    name: 'Temperatur',
+                    name: SERIES_NAMES.temp,
                     type: 'line',
+                    z: 6,
                     data: points,
                     showSymbol: false,
                     symbol: 'circle',
@@ -603,6 +735,41 @@ export class DayView {
                     },
                 },
                 {
+                    // Vorraum-Temperatur: dünn und einfarbig, damit die
+                    // Saunakurve mit ihrem Farbverlauf die Hauptsache bleibt.
+                    id: 'room',
+                    name: SERIES_NAMES.room,
+                    type: 'line',
+                    z: 4,
+                    data: roomPoints,
+                    showSymbol: false,
+                    symbol: 'circle',
+                    symbolSize: 7,
+                    smooth: 0.35,
+                    connectNulls: false,
+                    lineStyle: { width: 1.7, color: p.room, cap: 'round', join: 'round' },
+                    itemStyle: { color: p.room },
+                    emphasis: { disabled: true },
+                },
+                {
+                    id: 'hum',
+                    name: SERIES_NAMES.hum,
+                    type: 'line',
+                    z: 3,
+                    yAxisIndex: 1,
+                    data: humPoints,
+                    showSymbol: false,
+                    symbol: 'circle',
+                    symbolSize: 7,
+                    smooth: 0.35,
+                    connectNulls: false,
+                    lineStyle: { width: 1.4, color: p.humidity, type: [5, 5], cap: 'round' },
+                    itemStyle: { color: p.humidity },
+                    emphasis: { disabled: true },
+                    // Bewusst ohne Füllfläche: Die gefüllte Fläche bleibt der
+                    // Saunatemperatur vorbehalten.
+                },
+                {
                     id: 'zones',
                     type: 'line',
                     data: [],
@@ -651,15 +818,32 @@ export class DayView {
     }
 
     tooltipHtml(params, data) {
+        const p = palette();
+        const at = (id) => {
+            const found = params.find((x) => x.seriesId === id);
+            const value = found?.value?.[1];
+            return value === null || value === undefined ? null : value;
+        };
+
+        // Nebenwerte als eigene Zeilen unter der grossen Saunatemperatur.
+        const rows = [];
+        if (at('room') !== null) {
+            rows.push(`<div class="tt-row"><span class="tt-dot" style="background:${esc(p.room)}"></span><span class="tt-label">Vorraum</span><strong>${esc(fmtTemp(at('room')))}</strong></div>`);
+        }
+        if (at('hum') !== null) {
+            rows.push(`<div class="tt-row"><span class="tt-dot" style="background:${esc(p.humidity)}"></span><span class="tt-label">Feuchtigkeit</span><strong>${esc(fmtPercent(at('hum')))}</strong></div>`);
+        }
+        const extra = rows.length ? `<div class="tt-rows">${rows.join('')}</div>` : '';
+
         const item = params.find((x) => x.seriesId === 'temp') ?? params[0];
         if (!item) {
             return '';
         }
         const ms = data.day_start + item.value[0];
-        const v = item.value[1];
+        const v = params.find((x) => x.seriesId === 'temp') ? at('temp') : null;
         const time = `<div class="tt-time">${esc(fmtTime(ms))} Uhr</div>`;
         if (v === null || v === undefined) {
-            return `${time}<div class="tt-note">Keine Messung</div>`;
+            return `${time}${extra || '<div class="tt-note">Keine Messung</div>'}`;
         }
         const idx = data.sessions.findIndex((s) => ms >= s.start && ms <= (s.ongoing ? Date.now() : s.end));
         let note = '';
@@ -675,6 +859,7 @@ export class DayView {
         return `
             ${time}
             <div class="tt-value"><span class="tt-dot" style="background:${tempColor(v)}"></span>${esc(fmtNumber(v, 1))}<span class="tt-unit">°C</span></div>
+            ${extra}
             ${note}`;
     }
 
@@ -744,7 +929,45 @@ export class DayView {
         });
     }
 
+    /**
+     * Kurve ein- oder ausblenden. Das Zeichnen übernimmt ECharts selbst, die
+     * Linie wird dabei weich ein- und ausgeblendet.
+     */
+    toggleSeries(key) {
+        if (!SERIES_NAMES[key] || !this.chart) {
+            return;
+        }
+        visible[key] = !visible[key];
+        saveVisible();
+
+        this.container.querySelectorAll(`[data-series="${key}"]`).forEach((chip) => {
+            chip.setAttribute('aria-pressed', String(visible[key]));
+        });
+
+        this.chart.dispatchAction({
+            type: visible[key] ? 'legendSelect' : 'legendUnSelect',
+            name: SERIES_NAMES[key],
+        });
+
+        if (key === 'hum') {
+            // Die Prozent-Achse rechts geht mit der Kurve, sonst stünde dort
+            // eine Skala ohne zugehörige Linie.
+            const narrow = isNarrow(this.container.querySelector('.js-day-chart'));
+            const right = visible.hum ? (narrow ? 38 : 46) : (narrow ? 20 : 22);
+            this.chart.setOption({
+                yAxis: [{}, { show: visible.hum }],
+                grid: { right },
+                dataZoom: [{ id: 'slider', right }],
+            });
+        }
+    }
+
     handleClick(e) {
+        const chip = e.target.closest('[data-series]');
+        if (chip) {
+            this.toggleSeries(chip.dataset.series);
+            return;
+        }
         const target = e.target.closest('[data-action], [data-session]');
         if (!target) {
             return;

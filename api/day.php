@@ -49,6 +49,8 @@ foreach ($day['sessions'] as $s) {
     ];
 }
 
+$room = Measurements::roomSeries($ds, $de);
+
 // Nachbartage mit Saunadaten für den Leerzustand und schnelles Blättern.
 $prevHot = Measurements::hotPhaseStartBefore($ds, $settings['threshold']);
 $nextHot = Measurements::hotPhaseStartAfter($de, $settings['threshold']);
@@ -62,6 +64,10 @@ Http::json([
     'threshold'   => $settings['threshold'],
     'gap_minutes' => intdiv($gapSeconds, 60),
     'points'      => Measurements::chartPoints($t, $day['series']['v'], $gapSeconds),
+    // Vorraum (DHT11). Beide Listen sind leer, solange kein solcher Sensor
+    // angeschlossen ist; die Webseite blendet die Kurven dann ganz aus.
+    'room_points' => Measurements::sparsePoints($room['t'], $room['temp'], $gapSeconds),
+    'hum_points'  => Measurements::sparsePoints($room['t'], $room['hum'], $gapSeconds),
     'stats'       => [
         'samples'       => $summary['samples'],
         'min'           => $summary['min'],

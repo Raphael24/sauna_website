@@ -110,6 +110,10 @@
     --chart-session-border: rgba(255, 196, 120, 0.22);
     --chart-tooltip-bg: rgba(33, 27, 23, 0.96);
     --chart-empty-cell: rgba(255, 228, 200, 0.045);
+    /* Vorraum und Luftfeuchtigkeit: bewusst ausserhalb der Temperaturskala,
+       damit sie nicht mit der Saunalinie verwechselt werden. */
+    --chart-room: #9b87d4;
+    --chart-humidity: #4fa39a;
 }
 
 /* --------------------------------------------------------------------------
@@ -172,6 +176,8 @@
     --chart-session-border: rgba(214, 149, 47, 0.35);
     --chart-tooltip-bg: rgba(255, 253, 251, 0.98);
     --chart-empty-cell: rgba(74, 44, 20, 0.06);
+    --chart-room: #6b55ab;
+    --chart-humidity: #2f7d74;
 }
 
 /* Systemeinstellung «hell», solange keine eigene Wahl gespeichert ist. */
@@ -233,5 +239,7 @@
         --chart-session-border: rgba(214, 149, 47, 0.35);
         --chart-tooltip-bg: rgba(255, 253, 251, 0.98);
         --chart-empty-cell: rgba(74, 44, 20, 0.06);
+        --chart-room: #6b55ab;
+        --chart-humidity: #2f7d74;
     }
 }
