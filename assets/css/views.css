@@ -109,6 +109,7 @@
     }
 
     .chart-card .card-head,
+    .chart-card .series-chips,
     .chart-card .legend {
         padding: 0 var(--space-2);
     }

@@ -39,6 +39,8 @@ const NAMES = {
     sessionBorder: '--chart-session-border',
     tooltipBg: '--chart-tooltip-bg',
     emptyCell: '--chart-empty-cell',
+    room: '--chart-room',
+    humidity: '--chart-humidity',
     fontSans: '--font-sans',
 };
 

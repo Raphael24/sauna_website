@@ -55,6 +55,57 @@ final class Measurements
     }
 
     /**
+     * Vorraum-Werte im Bereich [$from, $to) als parallele Arrays. Zeilen ohne
+     * jeden Vorraum-Wert fallen weg; einzeln fehlende Werte bleiben als null
+     * stehen, damit Temperatur und Feuchtigkeit getrennt behandelt werden
+     * können.
+     *
+     * @return array{t: list<int>, temp: list<?float>, hum: list<?float>}
+     */
+    public static function roomSeries(int $from, int $to): array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT UNIX_TIMESTAMP(ts) AS t, temp_room, hum_room
+               FROM measurements
+              WHERE ts >= :from AND ts < :to
+                AND (temp_room IS NOT NULL OR hum_room IS NOT NULL)
+              ORDER BY ts, id'
+        );
+        $stmt->execute([':from' => Time::utc($from), ':to' => Time::utc($to)]);
+
+        $t = [];
+        $temp = [];
+        $hum = [];
+        while (($row = $stmt->fetch(PDO::FETCH_NUM)) !== false) {
+            $t[] = (int) $row[0];
+            $temp[] = $row[1] !== null ? (float) $row[1] : null;
+            $hum[] = $row[2] !== null ? (float) $row[2] : null;
+        }
+        return ['t' => $t, 'temp' => $temp, 'hum' => $hum];
+    }
+
+    /**
+     * Wie chartPoints, überspringt aber fehlende Einzelwerte. Entsteht dadurch
+     * eine Lücke, die länger als $gapSeconds ist, unterbricht die Linie dort.
+     *
+     * @param list<int> $t
+     * @param list<?float> $v
+     * @return list<array{0: int, 1: float|null}>
+     */
+    public static function sparsePoints(array $t, array $v, int $gapSeconds): array
+    {
+        $ts = [];
+        $vs = [];
+        foreach ($v as $i => $value) {
+            if ($value !== null) {
+                $ts[] = $t[$i];
+                $vs[] = $value;
+            }
+        }
+        return self::chartPoints($ts, $vs, $gapSeconds);
+    }
+
+    /**
      * Messpunkte für ECharts: [Millisekunden, Temperatur]. Bei Lücken, die
      * länger als $gapSeconds sind, wird ein Punkt mit null eingefügt. Dadurch
      * unterbricht das Diagramm die Linie, statt die Lücke zu überbrücken.
